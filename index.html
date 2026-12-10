@@ -1154,16 +1154,19 @@
         // ---- Registro del Service Worker (offline + instalable) ----
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('service-worker.js').then((reg) => {
-                    reg.addEventListener('updatefound', () => {
-                        const newWorker = reg.installing;
-                        newWorker.addEventListener('statechange', () => {
-                            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                                document.getElementById('installToast').classList.remove('hidden');
-                            }
-                        });
+                navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' }).then(reg => {
+                    let controller = navigator.serviceWorker.controller;
+                    navigator.serviceWorker.addEventListener('controllerchange', () => {
+                        const next = navigator.serviceWorker.controller;
+                        if (controller && next && next !== controller) {
+                            document.getElementById('installToast').classList.remove('hidden');
+                        }
+                        controller = next;
                     });
-                }).catch((err) => console.warn('No se pudo registrar el service worker:', err));
+                    document.addEventListener('visibilitychange', () => {
+                        if (document.visibilityState === 'visible' && navigator.onLine) reg.update().catch(() => {});
+                    });
+                }).catch(err => console.warn('No se pudo registrar el service worker:', err));
             });
         }
 

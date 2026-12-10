@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ordenpro-cache-v59-field-editing';
+const CACHE_NAME = 'ordenpro-cache-v60-refresh-forms';
 
 // Archivos propios de la app: SIEMPRE deben poder cachearse (están en el mismo sitio)
 const LOCAL_ASSETS = [
@@ -33,7 +33,7 @@ const CDN_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      await cache.addAll(LOCAL_ASSETS);
+      await cache.addAll(LOCAL_ASSETS.map(url => new Request(url, { cache: 'reload' })));
       // Best-effort: si algún recurso externo falla (mala conexión), no rompe la instalación
       await Promise.allSettled(CDN_ASSETS.map((url) => cache.add(url).catch(() => {})));
     })
@@ -84,15 +84,21 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Archivos propios de la app: red primero (para tener siempre la última versión),
-  // con la copia guardada como reserva si falla la conexión.
-  event.respondWith(
-    fetch(event.request)
-      .then((response) => {
-        const clone = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-        return response;
-      })
-      .catch(() => caches.match(event.request))
-  );
+  // Revalida el formulario al abrir la app y usa la última copia disponible sin red.
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    try {
+      const response = await fetch(event.request, { cache: 'no-cache' });
+      if (response.ok) await cache.put(event.request, response.clone()).catch(() => {});
+      return response;
+    } catch (error) {
+      const cached = await cache.match(event.request);
+      if (cached) return cached;
+      if (event.request.mode === 'navigate' && requestUrl.href === self.registration.scope) {
+        const index = await cache.match('./index.html');
+        if (index) return index;
+      }
+      throw error;
+    }
+  })());
 });
