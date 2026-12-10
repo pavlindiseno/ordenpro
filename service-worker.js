@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ordenpro-cache-v57-sync-rebase';
+const CACHE_NAME = 'ordenpro-cache-v58-sync-conflicts';
 
 // Archivos propios de la app: SIEMPRE deben poder cachearse (están en el mismo sitio)
 const LOCAL_ASSETS = [

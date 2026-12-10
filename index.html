@@ -3340,6 +3340,22 @@
             <button onclick="exportData()" class="block w-full bg-slate-700 rounded px-3 py-2 text-sm">Respaldar datos actuales</button>
             <button onclick="ordenproCloud.logout()" class="text-sm text-slate-400">Cerrar sesión</button>
         </div>
+        <section id="cloudConflict" hidden class="mt-4 rounded-lg border border-amber-500 p-3 text-sm" aria-labelledby="cloudConflictRecord">
+            <h3 id="cloudConflictRecord" class="font-semibold"></h3>
+            <p class="mt-1 mb-3 text-slate-300">Estas dos versiones difieren. Elige cuál quieres conservar en este campo o registro.</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="min-w-0">
+                    <p class="font-medium">Este dispositivo</p>
+                    <pre id="cloudConflictLocal" class="my-1 max-h-36 overflow-auto whitespace-pre-wrap break-words rounded bg-slate-900 p-2 text-xs"></pre>
+                    <button onclick="ordenproCloud.resolve('local')" class="w-full rounded bg-blue-700 px-2 py-2">Conservar la de aquí</button>
+                </div>
+                <div class="min-w-0">
+                    <p class="font-medium">Nube</p>
+                    <pre id="cloudConflictRemote" class="my-1 max-h-36 overflow-auto whitespace-pre-wrap break-words rounded bg-slate-900 p-2 text-xs"></pre>
+                    <button onclick="ordenproCloud.resolve('cloud')" class="w-full rounded bg-slate-700 px-2 py-2">Conservar la de la nube</button>
+                </div>
+            </div>
+        </section>
         <p id="cloudError" role="alert" class="text-sm text-amber-300 mt-3 break-words"></p>
         <p class="text-xs text-slate-400 mt-4">Las fotos y adjuntos se incluyen de momento en los registros. Google Drive se conectará en una fase posterior. Al cerrar sesión, los datos locales permanecen en este dispositivo.</p>
     </dialog>

@@ -7,7 +7,8 @@
   const STATE='ordenpro_cloud_state_v1';
   const core=window.OrdenProCloudCore;
   let client, session, busy=false, blocked=false, timer;
-  let state=null;
+  let state=null, conflict=null;
+  const choices=[];
   const database=new Promise((resolve,reject)=>{
     const request=indexedDB.open('ordenpro-cloud',1);
     request.onupgradeneeded=()=>request.result.createObjectStore('state');
@@ -50,11 +51,11 @@
   async function sendWithRebase(changes, baseline) {
     const compareAndSend=async ()=>{
       const incoming=await request([],baseline);
-      const rebased=core.rebaseChanges(changes,baseline,incoming);
+      const rebased=core.rebaseChanges(changes,baseline,incoming,choices);
       return rebased.length ? request(rebased,baseline) : incoming;
     };
     // Comprueba las versiones antes de volver a enviar órdenes con adjuntos grandes.
-    if(JSON.stringify(changes).length>512*1024) return compareAndSend();
+    if(choices.length || JSON.stringify(changes).length>512*1024) return compareAndSend();
     try {
       return await request(changes,baseline);
     } catch(error) {
@@ -70,8 +71,36 @@
       return [table,[...rows.values()]];
     }));
   }
+  const recordTypes={ordenpro_orders:'Orden',ordenpro_quotes:'Presupuesto',ordenpro_invoices:'Cobro'};
+  const fieldLabels={status:'Estado',clientName:'Cliente',workName:'Trabajo',notes:'Notas',description:'Descripción',
+    orderNum:'Número',photos:'Fotos',attachments:'Adjuntos',files:'Archivos',invoiced:'Cobrado',date:'Fecha'};
+  function preview(value) {
+    if(value===undefined) return 'Sin valor';
+    if(value===null) return 'Eliminado';
+    if(typeof value==='boolean') return value?'Sí':'No';
+    return typeof value==='string' && !value.startsWith('data:') ? value :
+      JSON.stringify(value,(_key,item)=>typeof item==='string' && item.startsWith('data:')?'[Archivo adjunto]':item,2);
+  }
+  function showConflict(detail) {
+    conflict=detail;
+    const panel=el('cloudConflict');
+    if(!panel) return;
+    panel.hidden=!detail;
+    if(!detail) {
+      for(const id of ['cloudConflictRecord','cloudConflictLocal','cloudConflictRemote']) el(id).textContent='';
+      return;
+    }
+    const field=detail.field===null?'Registro completo':fieldLabels[detail.field] || detail.field;
+    el('cloudConflictRecord').textContent=[recordTypes[detail.table]+' '+detail.label,detail.title,field].filter(Boolean).join(' · ');
+    el('cloudConflictLocal').textContent=preview(detail.local);
+    el('cloudConflictRemote').textContent=preview(detail.cloud);
+  }
+  function clearConflict() {
+    choices.length=0;
+    showConflict(null);
+  }
   function report(error) {
-    if(['40001','23505'].includes(error.code)) { blocked=true; status('Conflicto: tus cambios siguen guardados en este dispositivo.'); }
+    if(['40001','23505'].includes(error.code)) { blocked=true; showConflict(error.detail || null); status('Conflicto: tus cambios siguen guardados en este dispositivo.'); }
     else if(error.code==='PGRST202' || error.message?.includes('ordenpro_sync')) status('Falta ejecutar cloud-sync.sql en Supabase.');
     else status(navigator.onLine?'No se pudo sincronizar. Tus cambios siguen en este dispositivo.':'Sin conexión: cambios guardados en este dispositivo.');
     el('cloudError').textContent=error.message || 'Error de conexión';
@@ -85,6 +114,7 @@
       status(changes.length?'Subiendo cambios…':'Comprobando nube…');
       const previousBaseline=state.baseline;
       const delta=await sendWithRebase(changes,previousBaseline);
+      clearConflict();
       if(core.names.every(name=>delta['ordenpro_'+name].length===0)) {
         el('cloudError').textContent='';
         status(core.diff(snapshot(),previousBaseline).length?'Cambios pendientes de subir.':'Sincronizado');
@@ -129,7 +159,7 @@
         state={owner:session.user.id,ready:true,baseline:remote,journal:{sent:local,remote}}; await saveState();
         window.ordenproData.apply(remoteData); delete state.journal; await saveState();
       }
-      blocked=false; status('Conectado. Sincronización automática activa.');
+      blocked=false; clearConflict(); status('Conectado. Sincronización automática activa.');
       el('cloudError').textContent='';
     } catch(error) {report(error);} finally {busy=false;}
   }
@@ -168,6 +198,13 @@
       } catch(error) {el('cloudPassword').value='';el('cloudError').textContent=error.message;}
     },
     upload:()=>initialize('upload'), download:()=>initialize('download'), sync,
+    async resolve(side) {
+      if(busy || modalOpen() || !conflict || !['local','cloud'].includes(side)) return;
+      choices.push({detail:conflict,side});
+      showConflict(null);
+      blocked=false;
+      await sync();
+    },
     async logout() {
       if(busy) return;
       if(state?.ready && core.diff(snapshot(),state.baseline).length) {status('Hay cambios pendientes. Sincroniza o guarda un respaldo antes de salir.');return;}

@@ -27,27 +27,36 @@
     return changes;
   }
   // Combina ediciones de campos distintos sin elegir entre dos valores incompatibles.
-  function rebaseChanges(changes, baseline, delta) {
+  function rebaseChanges(changes, baseline, delta, choices=[]) {
     return changes.flatMap(change=>{
       const remote=delta[change.table].find(row=>row.id===change.id);
       if(!remote) return [change];
       if(change.deleted && remote.deleted_at) return [];
       if(!change.deleted && !remote.deleted_at && equal(change.data,remote.data)) return [];
       const before=baseline[change.table].find(row=>row.id===change.id);
-      const conflict=()=>{
-        throw Object.assign(new Error('La misma orden, presupuesto o cobro tiene cambios distintos en ambos dispositivos.'),{code:'40001'});
+      const choose=(field,local,cloud)=>{
+        const detail={table:change.table,id:change.id,field,local,cloud,version:remote.version,
+          label:change.data?.orderNum || remote.data?.orderNum || change.id,
+          title:change.data?.workName || remote.data?.workName || ''};
+        const choice=choices.find(entry=>equal(entry.detail,detail));
+        if(choice) return choice.side;
+        throw Object.assign(new Error('Elige qué valor conservar para continuar.'),{code:'40001',detail});
       };
-      if(!before || before.deleted_at || remote.deleted_at || change.deleted) return conflict();
-      const merged={...remote.data};
+      if(!before || before.deleted_at || remote.deleted_at || change.deleted) {
+        const side=choose(null,change.deleted ? null : change.data,remote.deleted_at ? null : remote.data);
+        return side==='local' ? [{...change,version:remote.version}] : [];
+      }
+      const merged=new Map(Object.entries(remote.data));
       const fields=new Set([...Object.keys(before.data),...Object.keys(change.data)]);
       for(const field of fields) {
         const original=before.data[field], local=change.data[field], other=remote.data[field];
         if(equal(original,local)) continue;
-        if(!equal(original,other) && !equal(local,other)) return conflict();
-        if(Object.prototype.hasOwnProperty.call(change.data,field)) Object.defineProperty(merged,field,{value:local,enumerable:true,writable:true,configurable:true});
-        else delete merged[field];
+        if(!equal(original,other) && !equal(local,other) && choose(field,local,other)==='cloud') continue;
+        if(Object.prototype.hasOwnProperty.call(change.data,field)) merged.set(field,local);
+        else merged.delete(field);
       }
-      return [{...change,data:merged,version:remote.version}];
+      const data=Object.fromEntries(merged);
+      return equal(data,remote.data) ? [] : [{...change,data,version:remote.version}];
     });
   }
   function unpack(remote) {
