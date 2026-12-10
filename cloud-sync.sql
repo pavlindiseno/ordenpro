@@ -1,6 +1,6 @@
 -- Ejecutar después de ordenpro-nube.sql. No elimina registros.
 begin;
-create or replace function public.ordenpro_sync(changes jsonb default '[]'::jsonb)
+create or replace function public.ordenpro_sync_delta(changes jsonb, known jsonb)
 returns jsonb language plpgsql security invoker set search_path = '' as $$
 declare
   change jsonb; tab text; affected integer; result jsonb := '{}'::jsonb; rows jsonb;
@@ -10,6 +10,9 @@ begin
   end if;
   if jsonb_typeof(changes) <> 'array' or jsonb_array_length(changes) > 10000 then
     raise exception 'Cambios no válidos';
+  end if;
+  if jsonb_typeof(known) is distinct from 'object' then
+    raise exception 'Versiones conocidas no válidas';
   end if;
   -- Serializa las operaciones de los dispositivos de esta cuenta.
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(auth.uid()::text, 0));
@@ -43,12 +46,20 @@ begin
     end if;
   end loop;
   foreach tab in array array['ordenpro_orders','ordenpro_quotes','ordenpro_invoices'] loop
-    execute pg_catalog.format('select coalesce(jsonb_agg(jsonb_build_object(''id'',id,''data'',data,''version'',version,''deleted_at'',deleted_at)),''[]''::jsonb) from public.%I where owner_id=$1', tab)
-      into rows using auth.uid();
+    execute pg_catalog.format('select coalesce(jsonb_agg(jsonb_build_object(''id'',id,''data'',data,''version'',version,''deleted_at'',deleted_at)),''[]''::jsonb) from public.%I where owner_id=$1 and ($2->>id) is distinct from version::text', tab)
+      into rows using auth.uid(), coalesce(known->tab, '{}'::jsonb);
     result := result || jsonb_build_object(tab,rows);
   end loop;
   return result;
 end $$;
+revoke all on function public.ordenpro_sync_delta(jsonb,jsonb) from public, anon;
+grant execute on function public.ordenpro_sync_delta(jsonb,jsonb) to authenticated;
+
+-- Los clientes antiguos conservan la respuesta completa.
+create or replace function public.ordenpro_sync(changes jsonb default '[]'::jsonb)
+returns jsonb language sql security invoker set search_path = '' as $$
+  select public.ordenpro_sync_delta(changes, '{}'::jsonb);
+$$;
 revoke all on function public.ordenpro_sync(jsonb) from public, anon;
 grant execute on function public.ordenpro_sync(jsonb) to authenticated;
 commit;

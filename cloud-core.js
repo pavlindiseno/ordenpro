@@ -27,7 +27,7 @@
     return changes;
   }
   function unpack(remote) {
-    return Object.fromEntries(names.map(name => [name,(remote['ordenpro_'+name] || []).filter(r=>!r.deleted_at).map(r=>r.data)]));
+    return Object.fromEntries(names.map(name => [name,(remote['ordenpro_'+name] || []).filter(r=>!r.deleted_at).map(r=>JSON.parse(JSON.stringify(r.data)))]));
   }
   // Mantiene ediciones que el usuario haya hecho mientras la petición viajaba.
   function reconcile(sent, current, remote) {

@@ -8,10 +8,11 @@ const vm=require('node:vm'), fs=require('node:fs'), assert=require('node:assert/
     if(!nodes.has(id))nodes.set(id,{textContent:'',value:'test-password',hidden:false,classList:{contains:()=>true},showModal(){this.open=true},close(){this.open=false}});
     return nodes.get(id);
   };
-  const sdk={auth:{getSession:async()=>({data:{session:null}}),onAuthStateChange(fn){authHandler=fn},signInWithPassword:async()=>{authHandler('SIGNED_IN',session);return {data:{session}}},signOut:async()=>authHandler('SIGNED_OUT',null)},rpc:async(_name,{changes})=>{
+  const sdk={auth:{getSession:async()=>({data:{session:null}}),onAuthStateChange(fn){authHandler=fn},signInWithPassword:async()=>{authHandler('SIGNED_IN',session);return {data:{session}}},signOut:async()=>authHandler('SIGNED_OUT',null)},rpc:async(name,{changes,known})=>{
+    assert.equal(name,"ordenpro_sync_delta");
     rpcCalls++;if(rpcError)return {error:rpcError};
     for(const c of changes){const arr=remote[c.table],old=arr.find(r=>r.id===c.id);if(old){old.data=c.data;old.version++;old.deleted_at=c.deleted?'today':null}else arr.push({id:c.id,data:c.data,version:1,deleted_at:null});}
-    return {data:JSON.parse(JSON.stringify(remote))};
+    return {data:JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(remote).map(([table,rows])=>[table,rows.filter(row=>known[table][row.id]!==row.version)]))))};
   }};
   const context={console,Blob,setTimeout,clearTimeout,setInterval:()=>{},confirm:()=>true,navigator:{onLine:true},localStorage:{setItem(){}},indexedDB:{open(){const req={};setTimeout(()=>{req.result={transaction(){const tx={objectStore:()=>({get(){const r={result:stored};setTimeout(()=>tx.oncomplete(),0);return r},put(value){stored=JSON.parse(JSON.stringify(value));if(duringWrite){const fn=duringWrite;duringWrite=null;fn();}const r={};setTimeout(()=>tx.oncomplete(),0);return r}})};return tx}};req.onsuccess()},0);return req}},document:{getElementById:node,addEventListener:(name,fn)=>handlers[name]=fn},addEventListener(){},supabase:{createClient:()=>sdk},ordenproData:{read:()=>data,apply:value=>{applied++;data=value;}}};
   context.window=context;context.globalThis=context;vm.createContext(context);
@@ -22,9 +23,13 @@ const vm=require('node:vm'), fs=require('node:fs'), assert=require('node:assert/
   assert.equal(node('cloudPassword').value,'');
   await context.ordenproCloud.upload();assert.equal(remote.ordenpro_orders.length,1);
   data.orders[0].clientName='Editado';await context.ordenproCloud.sync();assert.equal(remote.ordenpro_orders[0].version,2);
+  remote.ordenpro_orders.push({id:'2',data:{id:'2',clientName:'Otro dispositivo'},version:1,deleted_at:null});
   duringWrite=()=>{data.orders[0].clientName='Editado durante IndexedDB'};
   await context.ordenproCloud.sync();assert.equal(data.orders[0].clientName,'Editado durante IndexedDB');
+  assert.equal(data.orders[1].clientName,'Otro dispositivo');
   await context.ordenproCloud.sync();assert.equal(remote.ordenpro_orders[0].data.clientName,'Editado durante IndexedDB');
+  remote.ordenpro_orders[1].version++;remote.ordenpro_orders[1].deleted_at='today';
+  await context.ordenproCloud.sync();assert.equal(data.orders.length,1,'A remote deletion must reach the other device');
   const idleApplied=applied;await context.ordenproCloud.sync();assert.equal(applied,idleApplied,'An unchanged sync must not rebuild status controls');
   context.document.activeElement={hasAttribute:name=>name==='data-order-status'};
   const beforePicker=rpcCalls;await context.ordenproCloud.sync();assert.equal(rpcCalls,beforePicker,'Do not refresh while choosing status');

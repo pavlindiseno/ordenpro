@@ -37,11 +37,23 @@
     a.href=url; a.download='ordenpro-antes-de-cargar-nube-'+Date.now()+'.json'; a.click();
     setTimeout(()=>window.URL.revokeObjectURL(url),1000);
   }
-  async function request(changes=[]) {
-    const {data,error}=await client.rpc('ordenpro_sync',{changes});
+  async function request(changes=[], baseline={}) {
+    const known=Object.fromEntries(core.names.map(name=>{
+      const table='ordenpro_'+name;
+      return [table,Object.fromEntries((baseline[table] || []).map(row=>[row.id,row.version]))];
+    }));
+    const {data,error}=await client.rpc('ordenpro_sync_delta',{changes,known});
     if(error) throw error;
     for(const name of core.names) if(!Array.isArray(data?.['ordenpro_'+name])) throw new Error('Respuesta de la nube no válida.');
     return data;
+  }
+  function applyDelta(baseline, delta, include=()=>true) {
+    return Object.fromEntries(core.names.map(name=>{
+      const table='ordenpro_'+name;
+      const rows=new Map(baseline[table].map(row=>[row.id,row]));
+      for(const row of delta[table]) if(include(table,row.id)) rows.set(row.id,row);
+      return [table,[...rows.values()]];
+    }));
   }
   function report(error) {
     if(['40001','23505'].includes(error.code)) { blocked=true; status('Conflicto: conserva una copia y carga la nube antes de continuar.'); }
@@ -56,30 +68,23 @@
     try {
       const sent=snapshot(), changes=core.diff(sent,state.baseline);
       status(changes.length?'Subiendo cambios…':'Comprobando nube…');
-      const remote=await request(changes);
-      const current=snapshot();
       const previousBaseline=state.baseline;
+      const delta=await request(changes,previousBaseline);
+      if(core.names.every(name=>delta['ordenpro_'+name].length===0)) {
+        el('cloudError').textContent='';
+        status(core.diff(snapshot(),previousBaseline).length?'Cambios pendientes de subir.':'Sincronizado');
+        return;
+      }
+      const remote=applyDelta(previousBaseline,delta);
+      const acknowledged=()=>applyDelta(previousBaseline,delta,(table,id)=>changes.some(change=>change.table===table && change.id===id));
       // Si se abrió un formulario durante la petición, aplaza aplicar la descarga.
-      // Los cambios enviados ya están confirmados; la siguiente consulta traerá los demás.
       if(modalOpen()) {
-        const acknowledged=JSON.parse(JSON.stringify(state.baseline));
-        for(const change of changes) {
-          const rows=acknowledged[change.table] || (acknowledged[change.table]=[]);
-          const row=remote[change.table].find(r=>r.id===change.id), i=rows.findIndex(r=>r.id===change.id);
-          if(i<0) rows.push(row); else rows[i]=row;
-        }
-        state.baseline=acknowledged; await saveState(); status('Cambios enviados. Descarga pendiente al cerrar el formulario.');
+        state.baseline=acknowledged(); await saveState(); status('Descarga pendiente al cerrar el formulario.');
       } else {
         // Journal para recuperar una actualización local interrumpida.
         state={...state,baseline:remote,journal:{sent,remote}}; await saveState();
         if(modalOpen()) {
-          const acknowledged=JSON.parse(JSON.stringify(previousBaseline));
-          for(const change of changes) {
-            const rows=acknowledged[change.table] || (acknowledged[change.table]=[]);
-            const row=remote[change.table].find(r=>r.id===change.id), i=rows.findIndex(r=>r.id===change.id);
-            if(i<0) rows.push(row); else rows[i]=row;
-          }
-          state.baseline=acknowledged;
+          state.baseline=acknowledged();
         } else {
           // Vuelve a leer después de IndexedDB: también conserva cambios durante ese guardado.
           const latest=snapshot(), merged=core.reconcile(sent,latest,remote);

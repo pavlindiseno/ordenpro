@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ordenpro-cache-v55-textile-estimates';
+const CACHE_NAME = 'ordenpro-cache-v56-delta-sync';
 
 // Archivos propios de la app: SIEMPRE deben poder cachearse (están en el mismo sitio)
 const LOCAL_ASSETS = [
