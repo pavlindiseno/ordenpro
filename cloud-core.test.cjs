@@ -19,3 +19,15 @@ const deleted={...base,ordenpro_orders:[{...base.ordenpro_orders[0],deleted_at:'
 assert.deepEqual(unpack(deleted),empty);
 assert.equal(diff(sent,deleted)[0].version,3);
 console.log('9 comprobaciones de comparación, borrado y cambios simultáneos correctas.');
+
+const localEdit={...empty,orders:[{...base.ordenpro_orders[0].data,note:'local'}]};
+const otherEdit={...base,ordenpro_orders:[{...base.ordenpro_orders[0],version:4,data:{id:'1',name:'remote'}}]};
+const localChanges=diff(localEdit,base);
+const [rebased]=globalThis.OrdenProCloudCore.rebaseChanges(localChanges,base,otherEdit);
+assert.deepEqual(rebased.data,{id:'1',name:'remote',note:'local'});
+assert.equal(rebased.version,4);
+const sameEdit={...otherEdit,ordenpro_orders:[{...otherEdit.ordenpro_orders[0],data:localEdit.orders[0]}]};
+assert.deepEqual(globalThis.OrdenProCloudCore.rebaseChanges(localChanges,base,sameEdit),[]);
+const conflicting={...otherEdit,ordenpro_orders:[{...otherEdit.ordenpro_orders[0],data:{id:'1',name:'A',note:'remote'}}]};
+assert.throws(()=>globalThis.OrdenProCloudCore.rebaseChanges(localChanges,base,conflicting),{code:'40001'});
+assert.throws(()=>globalThis.OrdenProCloudCore.rebaseChanges(diff(empty,base),base,otherEdit),{code:'40001'});

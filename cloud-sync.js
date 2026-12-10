@@ -47,6 +47,21 @@
     for(const name of core.names) if(!Array.isArray(data?.['ordenpro_'+name])) throw new Error('Respuesta de la nube no válida.');
     return data;
   }
+  async function sendWithRebase(changes, baseline) {
+    const compareAndSend=async ()=>{
+      const incoming=await request([],baseline);
+      const rebased=core.rebaseChanges(changes,baseline,incoming);
+      return rebased.length ? request(rebased,baseline) : incoming;
+    };
+    // Comprueba las versiones antes de volver a enviar órdenes con adjuntos grandes.
+    if(JSON.stringify(changes).length>512*1024) return compareAndSend();
+    try {
+      return await request(changes,baseline);
+    } catch(error) {
+      if(error.code!=='40001' || !error.message?.includes('Otro dispositivo ha cambiado')) throw error;
+      return compareAndSend();
+    }
+  }
   function applyDelta(baseline, delta, include=()=>true) {
     return Object.fromEntries(core.names.map(name=>{
       const table='ordenpro_'+name;
@@ -56,7 +71,7 @@
     }));
   }
   function report(error) {
-    if(['40001','23505'].includes(error.code)) { blocked=true; status('Conflicto: conserva una copia y carga la nube antes de continuar.'); }
+    if(['40001','23505'].includes(error.code)) { blocked=true; status('Conflicto: tus cambios siguen guardados en este dispositivo.'); }
     else if(error.code==='PGRST202' || error.message?.includes('ordenpro_sync')) status('Falta ejecutar cloud-sync.sql en Supabase.');
     else status(navigator.onLine?'No se pudo sincronizar. Tus cambios siguen en este dispositivo.':'Sin conexión: cambios guardados en este dispositivo.');
     el('cloudError').textContent=error.message || 'Error de conexión';
@@ -69,7 +84,7 @@
       const sent=snapshot(), changes=core.diff(sent,state.baseline);
       status(changes.length?'Subiendo cambios…':'Comprobando nube…');
       const previousBaseline=state.baseline;
-      const delta=await request(changes,previousBaseline);
+      const delta=await sendWithRebase(changes,previousBaseline);
       if(core.names.every(name=>delta['ordenpro_'+name].length===0)) {
         el('cloudError').textContent='';
         status(core.diff(snapshot(),previousBaseline).length?'Cambios pendientes de subir.':'Sincronizado');

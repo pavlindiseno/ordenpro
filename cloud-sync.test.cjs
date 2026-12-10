@@ -11,6 +11,10 @@ const vm=require('node:vm'), fs=require('node:fs'), assert=require('node:assert/
   const sdk={auth:{getSession:async()=>({data:{session:null}}),onAuthStateChange(fn){authHandler=fn},signInWithPassword:async()=>{authHandler('SIGNED_IN',session);return {data:{session}}},signOut:async()=>authHandler('SIGNED_OUT',null)},rpc:async(name,{changes,known})=>{
     assert.equal(name,"ordenpro_sync_delta");
     rpcCalls++;if(rpcError)return {error:rpcError};
+    for(const c of changes){
+      const old=remote[c.table].find(r=>r.id===c.id);
+      if(old && old.version!==c.version) return {error:{code:'40001',message:'Otro dispositivo ha cambiado este trabajo.'}};
+    }
     for(const c of changes){const arr=remote[c.table],old=arr.find(r=>r.id===c.id);if(old){old.data=c.data;old.version++;old.deleted_at=c.deleted?'today':null}else arr.push({id:c.id,data:c.data,version:1,deleted_at:null});}
     return {data:JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(remote).map(([table,rows])=>[table,rows.filter(row=>known[table][row.id]!==row.version)]))))};
   }};
@@ -38,6 +42,13 @@ const vm=require('node:vm'), fs=require('node:fs'), assert=require('node:assert/
   await context.ordenproCloud.sync();await context.ordenproCloud.sync();
   assert.equal(data.orders[0].status,'Completada');assert.equal(data.orders[0].invoiced,true);
   assert.equal(remote.ordenpro_orders[0].data.status,'Completada');
+  remote.ordenpro_orders[0].version++;
+  remote.ordenpro_orders[0].data={...remote.ordenpro_orders[0].data,note:'Cambio del móvil'};
+  data.orders[0].clientName='Cambio del ordenador';
+  await context.ordenproCloud.sync();
+  assert.equal(remote.ordenpro_orders[0].data.note,'Cambio del móvil');
+  assert.equal(remote.ordenpro_orders[0].data.clientName,'Cambio del ordenador');
+  assert.equal(node('cloudStatus').textContent,'Sincronizado');
   rpcError={code:'40001',message:'Conflicto'};data.orders[0].clientName='Local pendiente';await context.ordenproCloud.sync();
   assert.equal(data.orders[0].clientName,'Local pendiente');assert.match(node('cloudStatus').textContent,/Conflicto/);
   const calls=rpcCalls;await context.ordenproCloud.sync();assert.equal(rpcCalls,calls);

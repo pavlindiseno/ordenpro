@@ -26,6 +26,30 @@
     }
     return changes;
   }
+  // Combina ediciones de campos distintos sin elegir entre dos valores incompatibles.
+  function rebaseChanges(changes, baseline, delta) {
+    return changes.flatMap(change=>{
+      const remote=delta[change.table].find(row=>row.id===change.id);
+      if(!remote) return [change];
+      if(change.deleted && remote.deleted_at) return [];
+      if(!change.deleted && !remote.deleted_at && equal(change.data,remote.data)) return [];
+      const before=baseline[change.table].find(row=>row.id===change.id);
+      const conflict=()=>{
+        throw Object.assign(new Error('La misma orden, presupuesto o cobro tiene cambios distintos en ambos dispositivos.'),{code:'40001'});
+      };
+      if(!before || before.deleted_at || remote.deleted_at || change.deleted) return conflict();
+      const merged={...remote.data};
+      const fields=new Set([...Object.keys(before.data),...Object.keys(change.data)]);
+      for(const field of fields) {
+        const original=before.data[field], local=change.data[field], other=remote.data[field];
+        if(equal(original,local)) continue;
+        if(!equal(original,other) && !equal(local,other)) return conflict();
+        if(Object.prototype.hasOwnProperty.call(change.data,field)) Object.defineProperty(merged,field,{value:local,enumerable:true,writable:true,configurable:true});
+        else delete merged[field];
+      }
+      return [{...change,data:merged,version:remote.version}];
+    });
+  }
   function unpack(remote) {
     return Object.fromEntries(names.map(name => [name,(remote['ordenpro_'+name] || []).filter(r=>!r.deleted_at).map(r=>JSON.parse(JSON.stringify(r.data)))]));
   }
@@ -40,5 +64,5 @@
     }
     return result;
   }
-  root.OrdenProCloudCore={names,equal,index,diff,unpack,reconcile};
+  root.OrdenProCloudCore={names,equal,index,diff,rebaseChanges,unpack,reconcile};
 })(typeof window === 'undefined' ? globalThis : window);

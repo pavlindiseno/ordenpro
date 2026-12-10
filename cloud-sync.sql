@@ -1,7 +1,7 @@
 -- Ejecutar después de ordenpro-nube.sql. No elimina registros.
 begin;
 create or replace function public.ordenpro_sync_delta(changes jsonb, known jsonb)
-returns jsonb language plpgsql security invoker set search_path = '' as $$
+returns jsonb language plpgsql security invoker set search_path = '' set statement_timeout = '30s' as $$
 declare
   change jsonb; tab text; affected integer; result jsonb := '{}'::jsonb; rows jsonb;
 begin
